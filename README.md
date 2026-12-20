@@ -3,9 +3,19 @@
 Claude(데스크톱 앱, Claude Code)가 작업 중 띄운 프로세스가 작업 뒤에도 남아 CPU를 계속 쓰는 문제를 막기 위한 두 가지 장치.
 
 1. **작업 규칙**: `~/.claude/CLAUDE.md`에 붙여 넣는 규칙 블록. Claude가 띄운 프로세스를 작업 끝에 정리하게 함
-2. **감시 알림**: 30분마다 Claude 하위 프로세스를 확인해, 2시간 넘게 CPU를 계속 쓰는 것이 있으면 Windows 알림을 띄우는 PowerShell 스크립트. 종료는 하지 않음
+2. **감시 알림**: 30분마다 Claude 하위 프로세스를 확인해, 2시간 넘게 CPU를 계속 쓰거나 부모 Claude가 종료된 뒤 메모리를 잡고 남은 것이 있으면 Windows 알림을 띄우는 PowerShell 스크립트. 종료는 하지 않음
 
-*A small Windows watchdog that notifies you when a process spawned by Claude Desktop / Claude Code keeps burning CPU for hours, plus a `CLAUDE.md` rule block that tells Claude to clean up after itself.*
+*A small Windows watchdog that notifies you when a process spawned by Claude Desktop / Claude Code keeps burning CPU for hours (even while its Claude session is still alive) or is left orphaned holding memory, plus a `CLAUDE.md` rule block that tells Claude to clean up after itself.*
+
+### 기존 도구와 다른 점
+
+[cc-reaper](https://github.com/thequert/cc-reaper), [zclean](https://github.com/TheStack-ai/zclean) 같은 도구는 세션이 끝나 부모가 사라진 고아 프로세스를 찾아 정리함. 이 저장소의 두 사례는 Claude가 켜져 있는 상태에서 하위 프로세스만 멈춘 경우라 고아 기준에 걸리지 않음
+
+| 항목 | 고아 정리 도구 | 이 도구 |
+| --- | --- | --- |
+| 잡는 경우 | 부모 세션이 사라진 프로세스 | 부모가 살아 있어도 오래 CPU를 쓰는 프로세스 + 부모가 사라진 뒤 메모리를 잡은 프로세스 |
+| 처리 | 자동 종료 또는 확인 후 종료 | 알림만 |
+| 대상 | 터미널 사용자(셸, npm) | Windows, PowerShell만 있으면 됨 |
 
 ## 배경
 
@@ -54,9 +64,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1               
 ## 동작 방식
 
 1. `claude.exe`(데스크톱 앱 또는 Claude Code)의 자손 프로세스를 부모 PID를 따라 찾음. PID 재사용은 생성 시각으로 거름
-2. 실행한 지 `MinHours`(기본 2시간) 이상인 것만 남김
-3. 20초 동안 CPU 사용량을 측정해 코어 `MinCores`(기본 0.5개) 이상, 실행 기간 평균도 그 절반 이상이면 알림 대상으로 봄
-4. 같은 프로세스는 한 번만 알림. 정상적으로 오래 도는 작업이면 무시하면 됨
+2. 찾은 자손을 `tracked.json`에 기록함. Windows는 부모가 종료되면 계보가 끊기므로, 다음 점검부터는 기록에 있는 프로세스와 그 자손을 고아로 계속 봄
+3. 실행한 지 `MinHours`(기본 2시간) 이상인 것만 남김
+4. 20초 동안 측정해 아래 중 하나면 알림 대상으로 봄
+   - CPU: 코어 `MinCores`(기본 0.5개) 이상, 실행 기간 평균도 그 절반 이상
+   - 메모리: 고아이면서 `MinMemoryMB`(기본 500MB) 이상. 부모가 살아 있는 개발 서버는 메모리를 많이 쓰는 것이 정상이라 제외
+5. 같은 프로세스는 한 번만 알림. 정상적으로 오래 도는 작업이면 무시하면 됨
 
 ```powershell
 # 기준값을 낮춰 지금 감지되는 후보만 보기(알림 없음)
@@ -68,7 +81,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watchdog.ps1 -MinHo
 - 알림만 보냄. 몇 시간 걸리는 정상 작업과 멈춘 프로세스를 자동으로 구분할 수 없어서 자동 종료는 넣지 않음
 - 발견까지 최대 2시간 30분(기준 2시간 + 주기 30분)
 - Windows 전용. 방해 금지 모드에서는 알림이 화면에 뜨지 않고 알림 센터에만 쌓임
-- `claude.exe` 이름으로 프로세스 계보를 판단함. 실행 파일 이름이 바뀌면 `$skip`과 `Get-ClaudeAncestor`를 고쳐야 함
+- 고아 추적은 부모가 살아 있을 때 한 번 이상 점검된 프로세스만 가능함. 설치 전에 이미 고아가 된 것, 점검 주기(30분)보다 짧게 살다 부모가 먼저 종료된 것은 못 봄
+- `claude.exe` 이름으로 프로세스 계보를 판단함. 실행 파일 이름이 바뀌면 `$skip`과 `Get-ClaudeOrigin`을 고쳐야 함
 
 ## 라이선스
 
